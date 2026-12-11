@@ -1,48 +1,87 @@
 <!DOCTYPE html>
 <html lang="az">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>Ayın Səthini Təmizləmək</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Qum Meydanı</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Rubik:wght@500;700&display=swap">
   <link rel="stylesheet" href="css/style.css">
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
-    }
-  }
-  </script>
 </head>
 <body>
-  <div id="game-container"></div>
-  <div id="hud">
-    <div id="hud-money">💰 0</div>
-    <div id="hud-bag">🎒 0.00/1.00 kq</div>
+  <canvas id="c"></canvas>
+  <div id="hud"></div>
+  <div id="joy"></div>
+  <div id="health"><span id="hp"></span><div><div id="hpfill"></div></div></div>
+  <button id="buy">Silah al (B)</button>
+  <button id="reload">Doldur (R)</button>
+  <button id="scope">Nişan</button>
+  <div id="shop"></div>
+  <button id="fire">Atəş</button>
+
+  <div id="lobby">
+    <header>
+      <h1>Qum Meydanı</h1>
+      <div id="who"></div>
+      <div id="money"></div>
+    </header>
+    <nav>
+      <button class="active">Oyna</button>
+      <button disabled>Multiplayer <small>Coming soon</small></button>
+      <button disabled>Reytinq matçı <small>Coming soon</small></button>
+      <button disabled>Trade <small>Coming soon</small></button>
+      <button id="openIdea">Təklif göndər</button>
+      <button id="admin" style="display:none">Admin panel</button>
+      <button id="logout">Hesabdan çıx</button>
+      <button disabled>Dostlar <small>Coming soon</small></button>
+      <button disabled>Mağaza <small>Coming soon</small></button>
+      <button disabled>Yeni xəritələr <small>Coming soon</small></button>
+    </nav>
+    <main>
+      <section class="panel">
+        <h2>Botlarla matç</h2>
+        <div id="result">5 raund qazanan komanda qalib gəlir.<br>Telefon: sol barmaq hərəkət, sağ barmaq baxış.<br>Kompüter: WASD, siçan, sol klik atəş.</div>
+        <div>Biz <select id="sizeX"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select> vs <select id="sizeY"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select> Düşmən</div>
+        <div>Xəritə <select id="map"><option value="0">Qumlu Qala</option><option value="1">Liman</option><option value="2">Qarlı baza</option></select></div>
+        <button id="play">Matça başla</button>
+      </section>
+      <section class="panel">
+        <h2>Skin qutusu</h2>
+        <div id="window"><div id="reel"></div></div>
+        <button id="case">Qutu aç (300 pul)</button>
+        <button id="case5">5 qutu aç (1500 pul)</button>
+        <div id="drop"></div>
+        <div id="inv"></div>
+      </section>
+    </main>
   </div>
-  <div id="version-tag">v0.9.4</div>
 
-  <div id="minimap-box">
-    <canvas id="minimap" width="128" height="128"></canvas>
-    <div id="cleaned-percent">Təmizlənib: 0.0%</div>
-    <div id="chunk-info">Parça: 0%</div>
-    <div id="base-info">Baza: 0 m</div>
+  <div id="feed"></div>
+  <div id="banner"></div>
+  <div id="ideaBox">
+    <h2>Təklifini yaz</h2>
+    <textarea id="idea" maxlength="1000" rows="5"></textarea>
+    <button id="send">Göndər</button>
+    <button id="closeIdea">Bağla</button>
+    <div id="ideaState"></div>
+  </div>
+  <div id="adminBox" style="display:none;position:fixed;inset:0;overflow:auto;flex-direction:column;align-items:center;gap:12px;padding:20px;background:#0a0e16">
+    <button id="adminClose">Bağla</button>
+    <div id="adminList"></div>
+  </div>
+  <div id="account">
+    <h2>Hesab</h2>
+    <input id="name" maxlength="14" placeholder="Oyunçu adın" autocomplete="off">
+    <input id="pass" type="password" placeholder="Şifrə">
+    <button id="create">Daxil ol</button>
+    <button id="register">Yeni hesab aç</button>
+    <div id="nameError"></div>
   </div>
 
-  <div id="toast"></div>
-  <div id="pc-hint"></div>
-
-  <div id="shop-panel">
-    <div id="shop-title">Yeniləmələr</div>
-    <div id="shop-items"></div>
-  </div>
-
-  <div id="joystick-base">
-    <div id="joystick-knob"></div>
-  </div>
-  <div id="camera-area"></div>
-  <button id="action-btn" oncontextmenu="return false;">🪥</button>
-
-  <script type="module" src="js/main.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <script src="js/main.js"></script>
+  <script src="js/firebase.js"></script>
 </body>
 </html>
