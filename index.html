@@ -15,6 +15,8 @@
   <button id="buy">Silah al (B)</button>
   <button id="reload">Doldur (R)</button>
   <button id="scope">Nişan</button>
+  <button id="jump">Tullan</button>
+  <button id="use">Bomba (E)</button>
   <div id="shop"></div>
   <button id="fire">Atəş</button>
 
@@ -26,6 +28,9 @@
     </header>
     <nav>
       <button class="active">Oyna</button>
+      <button id="navMarket">Mağaza</button>
+      <button id="navInv">Envanter</button>
+      <button id="navBoard">Liderlər</button>
       <button disabled>Multiplayer <small>Coming soon</small></button>
       <button disabled>Reytinq matçı <small>Coming soon</small></button>
       <button disabled>Trade <small>Coming soon</small></button>
@@ -33,7 +38,6 @@
       <button id="admin" style="display:none">Admin panel</button>
       <button id="logout">Hesabdan çıx</button>
       <button disabled>Dostlar <small>Coming soon</small></button>
-      <button disabled>Mağaza <small>Coming soon</small></button>
       <button disabled>Yeni xəritələr <small>Coming soon</small></button>
     </nav>
     <main>
@@ -44,17 +48,28 @@
         <div>Xəritə <select id="map"><option value="0">Qumlu Qala</option><option value="1">Liman</option><option value="2">Qarlı baza</option></select></div>
         <button id="play">Matça başla</button>
       </section>
-      <section class="panel">
-        <h2>Skin qutusu</h2>
-        <div id="window"><div id="reel"></div></div>
-        <button id="case">Qutu aç (300 pul)</button>
-        <button id="case5">5 qutu aç (1500 pul)</button>
-        <div id="drop"></div>
-        <div id="inv"></div>
-      </section>
     </main>
   </div>
 
+  <div id="market" class="overlay">
+    <h2>Mağaza</h2>
+    <div id="marketMoney"></div>
+    <div id="marketList" class="list"></div>
+    <button id="closeMarket">Bağla</button>
+  </div>
+  <div id="invBox" class="overlay">
+    <h2>Envanter</h2>
+    <div id="window"><div id="reel"></div></div>
+    <div id="drop"></div>
+    <div id="caseList" class="list"></div>
+    <div id="skinList"></div>
+    <button id="closeInv">Bağla</button>
+  </div>
+  <div id="board" class="overlay">
+    <h2>Liderlər</h2>
+    <div id="boardList"></div>
+    <button id="closeBoard">Bağla</button>
+  </div>
   <div id="feed"></div>
   <div id="banner"></div>
   <div id="ideaBox">
