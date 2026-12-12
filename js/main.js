@@ -119,9 +119,11 @@ function openCase(count){
     el("drop").textContent=got.join(", ");
   },4100);
 }
-// Verilən nöqtədə divar olub-olmadığını yoxlayır
+// Yeşiklər və çəlləklər kimi keçilməz əşyaların xanaları
+let solid=new Set();
+// Verilən nöqtədə divar və ya əşya olub-olmadığını yoxlayır
 function wall(x,y){
-  return MAP[Math.floor(y)][Math.floor(x)]==="#";
+  return MAP[Math.floor(y)][Math.floor(x)]==="#"||solid.has(Math.floor(x)+","+Math.floor(y));
 }
 // İki nöqtə arasında divar olmadığını yoxlayır
 function sees(a,b){
@@ -187,9 +189,11 @@ function spawn(ally){
     y=1.5+Math.floor(Math.random()*(MAP.length-2));
     d=Math.hypot(x-me.x,y-me.y);
   }while(wall(x,y)||(ally?d>4:d<7));
-  return {name:NAMES[Math.floor(Math.random()*NAMES.length)]+(ally?" (bizim)":""),x:x,y:y,hp:3,wait:1.5,dir:Math.random()*7};
+  return {name:NAMES[Math.floor(Math.random()*NAMES.length)]+(ally?" (bizim)":""),x:x,y:y,hp:3,wait:1.5,act:0,dir:Math.random()*7};
 }
 let wins=0,losses=0,round=1,freeze=0;
+// Bomba sistemi: hansı komanda hücum edir, bomba vəziyyəti, sahələr
+let attackers="us",bomb={planted:false,x:0,y:0,t:0},sites=[],plantSite=null,notice="",noticeT=0,using=false,jumpReq=false,verdict=null;
 
 // Yeni raundu hazırlayır: hamı sağ olur
 function newRound(){
@@ -197,7 +201,13 @@ function newRound(){
   if(!alive){
     weapon=0;
   }
-  me={x:1.5,y:1.5,a:0.7,hp:100,cool:0};
+  me={x:1.5,y:1.5,a:0.7,hp:100,cool:0,z:0,vz:0,act:0};
+  // Hər 3 raunddan sonra hücum və müdafiə tərəfləri dəyişir
+  attackers=Math.floor((round-1)/3)%2===0?"us":"them";
+  bomb={planted:false,x:0,y:0,t:0};
+  plantSite=sites[Math.floor(Math.random()*sites.length)];
+  bombMesh.visible=false;
+  notice="";
   allies=[];
   bots=[];
   for(let i=1;i<sizeX;i++){
@@ -255,6 +265,8 @@ function endRound(won){
 // Matçı bitirir: hər kill üçün qutu pulu verilir
 function end(){
   running=false;
+  using=false;
+  bombMesh.visible=false;
   keys={};
   move=null;
   look=null;
@@ -414,8 +426,54 @@ function nextCell(from,to){
   }
   return to;
 }
-// Bot rəqibi görürsə atəş açır, görmürsə axtarıb tapır
-function think(b,list,dt,speed,chance,hit){
+// Komandanın bu an getməli olduğu nöqtəni seçir: sahə və ya bomba
+function goalFor(isUs,i){
+  const att=(attackers==="us")===isUs;
+  if(bomb.planted){
+    return {x:bomb.x,y:bomb.y};
+  }
+  if(att){
+    return plantSite;
+  }
+  return sites[i%sites.length];
+}
+// Bomba qurulur: sayğac başlayır və bomba şəkli görünür
+function plantBomb(s){
+  bomb={planted:true,x:s.x,y:s.y,t:25};
+  bombMesh.position.set(s.x,0,s.y);
+  bombMesh.visible=true;
+  notice="Bomba quruldu! 25 saniyə";
+  noticeT=3;
+}
+// Bot sahədə dayanıb bomba qurur və ya zərərsizləşdirir
+function bombWork(u,isUs,dt,seen){
+  const att=(attackers==="us")===isUs;
+  if(seen){
+    u.act=0;
+    return;
+  }
+  if(att&&!bomb.planted){
+    if(Math.hypot(u.x-plantSite.x,u.y-plantSite.y)<1){
+      u.act+=dt;
+      if(u.act>=3){
+        plantBomb(plantSite);
+      }
+    }else{
+      u.act=0;
+    }
+  }else if(!att&&bomb.planted){
+    if(Math.hypot(u.x-bomb.x,u.y-bomb.y)<0.9){
+      u.act+=dt;
+      if(u.act>=5.5&&verdict===null){
+        verdict=attackers==="them";
+      }
+    }else{
+      u.act=0;
+    }
+  }
+}
+// Bot rəqibi görürsə atəş açır, görmürsə hədəf nöqtəyə və ya rəqibə gedir
+function think(b,list,dt,speed,chance,hit,goal,hold){
   let target=null,visible=false,bd=999;
   for(const t of list){
     const s=sees(b,t);
@@ -426,15 +484,18 @@ function think(b,list,dt,speed,chance,hit){
       visible=s;
     }
   }
-  if(!target){
-    return;
+  let dest=null;
+  if(!target||!visible){
+    dest=goal||target;
+  }else if(!hold&&Math.hypot(target.x-b.x,target.y-b.y)>3){
+    dest=target;
   }
-  if(!visible||Math.hypot(target.x-b.x,target.y-b.y)>3){
-    const p=nextCell(b,target);
+  if(dest&&(dest===target||Math.hypot(dest.x-b.x,dest.y-b.y)>0.7)){
+    const p=nextCell(b,dest);
     const d=Math.hypot(p.x-b.x,p.y-b.y)||1;
     step(b,(p.x-b.x)/d*speed*dt,(p.y-b.y)/d*speed*dt);
   }
-  if(visible){
+  if(target&&visible){
     b.wait-=dt;
     if(b.wait<=0){
       b.wait=0.9;
@@ -445,6 +506,16 @@ function think(b,list,dt,speed,chance,hit){
   }else{
     b.wait=0.6;
   }
+  return target&&visible;
+}
+// Oyunçuya ən yaxın bomba sahəsini tapır (uzaqdırsa boş qaytarır)
+function nearSite(){
+  for(const s of sites){
+    if(Math.hypot(me.x-s.x,me.y-s.y)<1.3){
+      return s;
+    }
+  }
+  return null;
 }
 // Oyunçunun idarəsini hesablayır
 function control(dt){
@@ -459,7 +530,39 @@ function control(dt){
     return;
   }
   step(me,(Math.cos(me.a)*f-Math.sin(me.a)*s)*2.4*dt,(Math.sin(me.a)*f+Math.cos(me.a)*s)*2.4*dt);
-  const hold=keys[" "]||firing;
+  // Tullanma: boşluq düyməsi və ya Tullan düyməsi
+  if((keys[" "]||jumpReq)&&me.z===0){
+    me.vz=3;
+  }
+  jumpReq=false;
+  me.z+=me.vz*dt;
+  me.vz-=14*dt;
+  if(me.z<=0){
+    me.z=0;
+    me.vz=0;
+  }
+  // E basılı saxlananda bomba qurulur və ya zərərsizləşdirilir
+  const moving=Math.abs(f)>0.1||Math.abs(s)>0.1;
+  const site=nearSite();
+  if((keys.e||using)&&!moving){
+    if(attackers==="us"&&!bomb.planted&&site){
+      me.act+=dt;
+      if(me.act>=3){
+        plantBomb(site);
+        me.act=0;
+      }
+    }else if(attackers==="them"&&bomb.planted&&Math.hypot(me.x-bomb.x,me.y-bomb.y)<1.2){
+      me.act+=dt;
+      if(me.act>=5&&verdict===null){
+        verdict=true;
+      }
+    }else{
+      me.act=0;
+    }
+  }else{
+    me.act=0;
+  }
+  const hold=firing;
   if(hold&&(GUNS[weapon].auto||!was)){
     shoot();
   }
@@ -467,6 +570,8 @@ function control(dt){
 }
 // Hər kadrda raundu irəli aparır
 function update(dt){
+  verdict=null;
+  noticeT-=dt;
   me.cool-=dt;
   if(reloading>0){
     reloading-=dt;
@@ -489,10 +594,15 @@ function update(dt){
     }
     return;
   }
-  time-=dt;
+  if(bomb.planted){
+    bomb.t-=dt;
+  }else{
+    time-=dt;
+  }
+  const botAtt=attackers==="them";
   for(const b of [...bots]){
     const targets=me.hp>0?[me,...allies]:[...allies];
-    think(b,targets,dt,0.9,0.45,t=>{
+    const seen=think(b,targets,dt,0.9,0.45,t=>{
       if(t===me){
         me.hp-=12;
         hurt=0.2;
@@ -507,25 +617,35 @@ function update(dt){
         die(t,"#2f5f9e");
         allies.splice(allies.indexOf(t),1);
       }
-    });
+    },goalFor(false,bots.indexOf(b)),botAtt?bomb.planted:!bomb.planted);
+    bombWork(b,false,dt,seen);
   }
-  for(const a of allies){
-    think(a,bots,dt,1.4,0.75,t=>{
+  for(const a of [...allies]){
+    const seen=think(a,bots,dt,1.4,0.75,t=>{
       t.hp--;
       if(t.hp<=0){
         feed(a.name,t.name);
         die(t,"#8c3030");
         bots.splice(bots.indexOf(t),1);
       }
-    });
+    },goalFor(true,allies.indexOf(a)),botAtt?!bomb.planted:bomb.planted);
+    bombWork(a,true,dt,seen);
   }
-  const dead=me.hp<=0&&allies.length===0;
-  if(bots.length===0){
-    endRound(true);
-  }else if(dead){
-    endRound(false);
-  }else if(time<=0){
-    endRound(allies.length+(me.hp>0?1:0)>bots.length);
+  if(bomb.planted&&bomb.t<=0&&verdict===null){
+    verdict=attackers==="us";
+  }
+  const usAlive=allies.length+(me.hp>0?1:0);
+  if(verdict===null){
+    if(bots.length===0&&!(bomb.planted&&attackers==="them")){
+      verdict=true;
+    }else if(usAlive===0&&!(bomb.planted&&attackers==="us")){
+      verdict=false;
+    }else if(!bomb.planted&&time<=0){
+      verdict=attackers==="them";
+    }
+  }
+  if(verdict!==null){
+    endRound(verdict);
   }
 }
 // 3D səhnə, kamera və ekran kartı ilə çəkən hissə
@@ -535,7 +655,7 @@ renderer.shadowMap.enabled=true;
 renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 const scene=new THREE.Scene();
 scene.background=new THREE.Color("#9cc4e4");
-scene.fog=new THREE.Fog("#d9c3a0",6,22);
+scene.fog=new THREE.Fog("#d9c3a0",6,34);
 const cam=new THREE.PerspectiveCamera(70,1,0.05,60);
 cam.rotation.order="YXZ";
 scene.add(cam);
@@ -544,36 +664,101 @@ const sun=new THREE.DirectionalLight("#ffe0b0",0.9);
 sun.position.set(5,14,4);
 sun.target.position.set(10,0,8);
 sun.castShadow=true;
-sun.shadow.mapSize.set(1024,1024);
+sun.shadow.mapSize.set(2048,2048);
 sun.shadow.camera.left=-14;
 sun.shadow.camera.right=14;
 sun.shadow.camera.top=14;
 sun.shadow.camera.bottom=-14;
 scene.add(sun,sun.target);
 
-// Kod ilə kərpic və ya qum şəkli (tekstura) yaradır
+// Kod ilə kərpic, qum və ya beton şəkli (tekstura) yaradır
 function texture(base,bricks){
   const c=document.createElement("canvas");
   c.width=c.height=256;
   const t=c.getContext("2d");
   t.fillStyle=base;
   t.fillRect(0,0,256,256);
-  for(let i=0;i<4000;i++){
+  if(!bricks){
+    // Böyük yumşaq ləkələr və küləyin qum dalğaları
+    for(let i=0;i<70;i++){
+      t.fillStyle=Math.random()<0.5?"rgba(0,0,0,.05)":"rgba(255,255,255,.06)";
+      t.beginPath();
+      t.ellipse(Math.random()*256,Math.random()*256,10+Math.random()*30,5+Math.random()*12,Math.random()*3,0,7);
+      t.fill();
+    }
+    t.strokeStyle="rgba(0,0,0,.07)";
+    for(let y=10;y<256;y+=22){
+      t.beginPath();
+      t.moveTo(0,y);
+      t.bezierCurveTo(70,y-8,150,y+8,256,y);
+      t.stroke();
+    }
+  }
+  for(let i=0;i<5000;i++){
     t.fillStyle=Math.random()<0.5?"rgba(0,0,0,.12)":"rgba(255,255,255,.1)";
-    t.fillRect(Math.random()*256,Math.random()*256,3,3);
+    t.fillRect(Math.random()*256,Math.random()*256,2,2);
   }
   if(bricks){
-    t.fillStyle="rgba(60,35,20,.6)";
+    // Hər kərpic bir az fərqli rəngdə olur
+    for(let r=0;r<4;r++){
+      for(let k=0;k<3;k++){
+        t.fillStyle=Math.random()<0.5?"rgba(0,0,0,"+Math.random()*0.18+")":"rgba(255,255,255,"+Math.random()*0.12+")";
+        t.fillRect(k*128+(r%2)*64-64,r*64,128,64);
+      }
+    }
+    t.fillStyle="rgba(60,35,20,.65)";
     for(let r=0;r<4;r++){
       t.fillRect(0,r*64,256,5);
       for(let k=0;k<2;k++){
         t.fillRect(k*128+(r%2)*64,r*64,5,64);
       }
     }
+    // Divarın dibi toz və kirlə tündləşir
+    const dirt=t.createLinearGradient(0,150,0,256);
+    dirt.addColorStop(0,"rgba(0,0,0,0)");
+    dirt.addColorStop(1,"rgba(40,25,10,.4)");
+    t.fillStyle=dirt;
+    t.fillRect(0,150,256,106);
   }
   const tx=new THREE.CanvasTexture(c);
   tx.anisotropy=4;
   return tx;
+}
+// Taxta yeşik şəkli yaradır: taxtalar və çarpaz dayaqlar
+function crateTexture(base,frame){
+  const c=document.createElement("canvas");
+  c.width=c.height=128;
+  const t=c.getContext("2d");
+  t.fillStyle=base;
+  t.fillRect(0,0,128,128);
+  t.fillStyle="rgba(0,0,0,.25)";
+  for(let y=0;y<128;y+=32){
+    t.fillRect(0,y,128,3);
+  }
+  t.strokeStyle=frame;
+  t.lineWidth=10;
+  t.strokeRect(5,5,118,118);
+  t.beginPath();
+  t.moveTo(8,8);
+  t.lineTo(120,120);
+  t.moveTo(120,8);
+  t.lineTo(8,120);
+  t.stroke();
+  return new THREE.CanvasTexture(c);
+}
+// Göy üçün yuxarıdan üfüqə doğru rəng keçidi şəkli yaradır
+function skyTexture(top,bottom){
+  const c=document.createElement("canvas");
+  c.width=4;
+  c.height=128;
+  const t=c.getContext("2d");
+  const gr=t.createLinearGradient(0,0,0,128);
+  gr.addColorStop(0,top);
+  gr.addColorStop(0.55,bottom);
+  gr.addColorStop(1,bottom);
+  t.fillStyle=gr;
+  t.fillRect(0,0,4,128);
+  return new THREE.CanvasTexture(c);
 }
 // Verilən ölçüdə qutu yaradıb səhnəyə və ya modelə əlavə edir
 function block(parent,w,h,d,mat,x,y,z){
@@ -588,40 +773,6 @@ function block(parent,w,h,d,mat,x,y,z){
 function paint(c){
   return new THREE.MeshLambertMaterial({color:c});
 }
-const level=new THREE.Group();
-scene.add(level);
-// Seçilmiş xəritəni qurur: döşəmə, divarlar və göy
-function loadMap(i){
-  const t=MAPS[i];
-  MAP=t.rows;
-  while(level.children.length>0){
-    level.remove(level.children[0]);
-  }
-  scene.background=new THREE.Color(t.sky);
-  scene.fog=new THREE.Fog(t.fog,6,22);
-  const ground=texture(t.ground,false);
-  ground.wrapS=ground.wrapT=THREE.RepeatWrapping;
-  ground.repeat.set(MAP[0].length,MAP.length);
-  const floor=new THREE.Mesh(new THREE.PlaneGeometry(MAP[0].length,MAP.length),new THREE.MeshLambertMaterial({map:ground}));
-  floor.rotation.x=-Math.PI/2;
-  floor.position.set(MAP[0].length/2,0,MAP.length/2);
-  floor.receiveShadow=true;
-  level.add(floor);
-  const brick=new THREE.MeshLambertMaterial({map:texture(t.wall,true)});
-  const stone=paint(t.top);
-  for(let y=0;y<MAP.length;y++){
-    for(let x=0;x<MAP[y].length;x++){
-      if(MAP[y][x]==="#"){
-        block(level,1,1.2,1,brick,x+0.5,0.6,y+0.5);
-        block(level,1.04,0.1,1.04,stone,x+0.5,1.25,y+0.5);
-      }
-    }
-  }
-}
-loadMap(0);
-el("map").onchange=()=>{
-  loadMap(Number(el("map").value));
-};
 // Silindr (dəyirmi hissə) yaradır
 function tube(parent,r1,r2,len,mat,x,y,z){
   const m=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,len,12),mat);
@@ -630,6 +781,202 @@ function tube(parent,r1,r2,len,mat,x,y,z){
   parent.add(m);
   return m;
 }
+const level=new THREE.Group();
+scene.add(level);
+// Boş xanaların hamısı başlanğıc nöqtəsindən çatıla bilirmi yoxlayır
+function connected(){
+  const seen=new Set(["1,1"]);
+  const queue=[[1,1]];
+  let open=0;
+  for(let y=0;y<MAP.length;y++){
+    for(let x=0;x<MAP[y].length;x++){
+      if(!wall(x,y)){
+        open++;
+      }
+    }
+  }
+  for(let i=0;i<queue.length;i++){
+    const [x,y]=queue[i];
+    for(const [nx,ny] of [[x+1,y],[x-1,y],[x,y+1],[x,y-1]]){
+      if(!wall(nx,ny)&&!seen.has(nx+","+ny)){
+        seen.add(nx+","+ny);
+        queue.push([nx,ny]);
+      }
+    }
+  }
+  return seen.size===open;
+}
+// Xəritədə iki bomba sahəsi (A və B) üçün uyğun boş xanalar seçir
+function findSites(){
+  const W=MAP[0].length,H=MAP.length;
+  sites=[];
+  for(const [fx,fy,n] of [[0.78,0.22,"A"],[0.78,0.78,"B"]]){
+    let best=null,bd=999;
+    for(let y=1;y<H-1;y++){
+      for(let x=1;x<W-1;x++){
+        const sides=[[1,0],[-1,0],[0,1],[0,-1]].filter(d=>MAP[y+d[1]][x+d[0]]==="#").length;
+        const d=Math.hypot(x+0.5-W*fx,y+0.5-H*fy);
+        if(MAP[y][x]==="."&&sides<=1&&d<bd){
+          bd=d;
+          best={x:x+0.5,y:y+0.5,n:n};
+        }
+      }
+    }
+    sites.push(best);
+  }
+}
+// Bomba sahələrini yerdə halqa, hərf və sarı işıq sütunu ilə göstərir
+function placeSites(){
+  for(const s of sites){
+    const ring=new THREE.Mesh(new THREE.RingGeometry(0.95,1.15,32),new THREE.MeshBasicMaterial({color:"#ffd54a",side:THREE.DoubleSide}));
+    ring.rotation.x=-Math.PI/2;
+    ring.position.set(s.x,0.02,s.y);
+    level.add(ring);
+    const c=document.createElement("canvas");
+    c.width=c.height=64;
+    const t=c.getContext("2d");
+    t.fillStyle="#ffd54a";
+    t.font="bold 52px sans-serif";
+    t.textAlign="center";
+    t.fillText(s.n,32,52);
+    const letter=new THREE.Mesh(new THREE.PlaneGeometry(0.9,0.9),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c),transparent:true}));
+    letter.rotation.x=-Math.PI/2;
+    letter.position.set(s.x,0.025,s.y);
+    level.add(letter);
+    const beam=new THREE.Mesh(new THREE.CylinderGeometry(0.9,0.9,2.4,16,1,true),new THREE.MeshBasicMaterial({color:"#ffd54a",transparent:true,opacity:0.16,side:THREE.DoubleSide,depthWrite:false}));
+    beam.position.set(s.x,1.2,s.y);
+    level.add(beam);
+  }
+}
+// Divar dibində keçilməz yeşik, çəllək və konteynerlər yerləşdirir
+function placeProps(i){
+  solid=new Set();
+  const spots=[];
+  for(let y=1;y<MAP.length-1;y++){
+    for(let x=1;x<MAP[y].length-1;x++){
+      const near=Math.hypot(x+0.5-1.5,y+0.5-1.5)<3||(x>=4&&x<=7&&y>=4&&y<=8)||sites.some(s=>Math.hypot(x+0.5-s.x,y+0.5-s.y)<2);
+      const sides=[[1,0],[-1,0],[0,1],[0,-1]].filter(d=>MAP[y+d[1]][x+d[0]]==="#").length;
+      if(MAP[y][x]==="."&&sides>=2&&!near){
+        spots.push([x,y]);
+      }
+    }
+  }
+  spots.sort(()=>Math.random()-0.5);
+  const crate=new THREE.MeshLambertMaterial({map:crateTexture(i===1?"#3f6f8a":"#a9763c",i===1?"#2b4f63":"#6e4a22")});
+  const barrel=paint(i===1?"#c4572f":"#4d6a45");
+  const ring=paint("#222222");
+  let count=0;
+  for(const [x,y] of spots){
+    if(count>=16){
+      break;
+    }
+    solid.add(x+","+y);
+    if(!connected()){
+      solid.delete(x+","+y);
+      continue;
+    }
+    count++;
+    const type=Math.floor(Math.random()*3);
+    const cx=x+0.5,cy=y+0.5;
+    if(type===0){
+      const b=tube(level,0.32,0.32,0.85,barrel,cx,0.425,cy);
+      b.receiveShadow=true;
+      tube(level,0.335,0.335,0.06,ring,cx,0.25,cy);
+      tube(level,0.335,0.335,0.06,ring,cx,0.6,cy);
+    }else if(i===1){
+      const k=block(level,0.95,1.1,0.95,crate,cx,0.55,cy);
+      k.rotation.y=(Math.random()-0.5)*0.1;
+    }else{
+      const k=block(level,0.8,0.8,0.8,crate,cx,0.4,cy);
+      k.rotation.y=Math.random()*0.6;
+      if(type===2){
+        const k2=block(level,0.55,0.55,0.55,crate,cx,1.075,cy);
+        k2.rotation.y=Math.random();
+      }
+      if(i===2){
+        block(level,0.86,0.1,0.86,paint("#ffffff"),cx,0.82,cy).rotation.y=k.rotation.y;
+      }
+    }
+  }
+}
+// Yerdə xırda daşlar, boya xətləri və ya qar topaları qoyur
+function placeGround(t,i){
+  for(let n=0;n<45;n++){
+    const x=1+Math.random()*(MAP[0].length-2),y=1+Math.random()*(MAP.length-2);
+    if(wall(x,y)){
+      continue;
+    }
+    if(i===1&&n%3===0){
+      const s=new THREE.Mesh(new THREE.BoxGeometry(0.7,0.01,0.07),paint("#e8c43a"));
+      s.position.set(x,0.01,y);
+      s.rotation.y=Math.floor(Math.random()*2)*Math.PI/2;
+      level.add(s);
+    }else{
+      const p=new THREE.Mesh(new THREE.SphereGeometry(0.05+Math.random()*(i===2?0.2:0.1),8,6),paint(i===2?"#ffffff":t.ground));
+      p.scale.y=i===2?0.35:0.6;
+      p.position.set(x,0.02,y);
+      p.material.color.offsetHSL(0,0,i===2?0:-0.12);
+      p.receiveShadow=true;
+      level.add(p);
+    }
+  }
+}
+// Xəritənin kənarında uzaq təpələr və göy günbəzi qurur
+function placeHorizon(t){
+  const sky=new THREE.Mesh(new THREE.SphereGeometry(45,24,12),new THREE.MeshBasicMaterial({map:skyTexture(t.sky,t.fog),side:THREE.BackSide,fog:false}));
+  sky.position.set(MAP[0].length/2,0,MAP.length/2);
+  level.add(sky);
+  const hill=new THREE.MeshLambertMaterial({color:t.top});
+  hill.color.offsetHSL(0,-0.05,-0.12);
+  for(let n=0;n<30;n++){
+    const a=n/30*Math.PI*2,r=19+Math.random()*5,h=1.5+Math.random()*3.5;
+    const m=new THREE.Mesh(new THREE.ConeGeometry(2.5+Math.random()*3,h,5),hill);
+    m.position.set(MAP[0].length/2+Math.cos(a)*r*1.1,h/2-0.3,MAP.length/2+Math.sin(a)*r);
+    level.add(m);
+  }
+}
+// Seçilmiş xəritəni qurur: döşəmə, divarlar, əşyalar və göy
+function loadMap(i){
+  const t=MAPS[i];
+  MAP=t.rows;
+  while(level.children.length>0){
+    level.remove(level.children[0]);
+  }
+  scene.background=new THREE.Color(t.sky);
+  scene.fog=new THREE.Fog(t.fog,8,34);
+  const ground=texture(t.ground,false);
+  ground.wrapS=ground.wrapT=THREE.RepeatWrapping;
+  ground.repeat.set(MAP[0].length/2,MAP.length/2);
+  const floor=new THREE.Mesh(new THREE.PlaneGeometry(MAP[0].length,MAP.length),new THREE.MeshLambertMaterial({map:ground}));
+  floor.rotation.x=-Math.PI/2;
+  floor.position.set(MAP[0].length/2,0,MAP.length/2);
+  floor.receiveShadow=true;
+  level.add(floor);
+  const outer=new THREE.Mesh(new THREE.PlaneGeometry(120,120),paint(t.ground));
+  outer.rotation.x=-Math.PI/2;
+  outer.position.set(MAP[0].length/2,-0.02,MAP.length/2);
+  level.add(outer);
+  const brick=new THREE.MeshLambertMaterial({map:texture(t.wall,true)});
+  const stone=paint(t.top);
+  for(let y=0;y<MAP.length;y++){
+    for(let x=0;x<MAP[y].length;x++){
+      if(MAP[y][x]==="#"){
+        const h=1.2+((x*7+y*13)%5)*0.06;
+        block(level,1,h,1,brick,x+0.5,h/2,y+0.5);
+        block(level,1.06,0.1,1.06,stone,x+0.5,h+0.05,y+0.5);
+      }
+    }
+  }
+  findSites();
+  placeProps(i);
+  placeSites();
+  placeGround(t,i);
+  placeHorizon(t);
+}
+loadMap(0);
+el("map").onchange=()=>{
+  loadMap(Number(el("map").value));
+};
 // Yan profil nöqtələrindən qalınlığı olan silah hissəsi düzəldir
 function shape(parent,points,thick,mat){
   const s=new THREE.Shape();
@@ -666,45 +1013,87 @@ function rifle(body){
   block(o,0.03,0.02,0.03,metal,0,0.05,0.02);
   return o;
 }
-// Düşmən əsgər modeli: ayaqlar, jilet, əllər, maska, dəbilqə və silah
+// İki nöqtə arasında silindr (qol) çəkir
+function limb(parent,a,b,r1,r2,mat){
+  const from=new THREE.Vector3(a[0],a[1],a[2]),to=new THREE.Vector3(b[0],b[1],b[2]);
+  const dir=to.clone().sub(from);
+  const m=new THREE.Mesh(new THREE.CylinderGeometry(r2,r1,dir.length(),10),mat);
+  m.position.copy(from).add(to).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir.clone().normalize());
+  m.castShadow=true;
+  parent.add(m);
+  return m;
+}
+// Düşmən əsgər modeli: ayaqlar, jilet, qollar silahı tutur, maska, eynək, dəbilqə
 function botModel(color){
   const o=new THREE.Group();
-  const pants=paint("#4a4a3a"),boot=paint("#1c1c1c"),shirt=paint(color),vest=paint("#2b2f36"),skin=paint("#d9a679"),helmet=shiny("#3d4a2f");
+  const pants=paint("#464a3b"),boot=paint("#1b1b1b"),shirt=paint(color),vest=paint("#2b2f36"),plate=paint("#3a4048"),skin=paint("#d9a679"),helmet=shiny("#3d4a2f"),glove=paint("#171717"),goggle=shiny("#1b3a52");
   o.userData.legs=[];
   for(const s of [-1,1]){
     const leg=new THREE.Group();
     leg.position.set(s*0.065,0.34,0);
-    tube(leg,0.055,0.042,0.3,pants,0,-0.15,0);
-    block(leg,0.09,0.06,0.14,boot,0,-0.31,0.02);
+    tube(leg,0.058,0.046,0.3,pants,0,-0.15,0);
+    block(leg,0.075,0.06,0.07,plate,0,-0.1,0.035);
+    block(leg,0.095,0.07,0.15,boot,0,-0.305,0.025);
+    block(leg,0.1,0.03,0.16,paint("#0d0d0d"),0,-0.335,0.025);
     o.add(leg);
     o.userData.legs.push(leg);
-    const arm=tube(o,0.04,0.03,0.24,shirt,s*0.16,0.49,0.07);
-    arm.rotation.set(-0.9,0,s*0.25);
-    const hand=new THREE.Mesh(new THREE.SphereGeometry(0.032,10,8),skin);
-    hand.position.set(s*0.08,0.43,0.17);
+  }
+  block(o,0.21,0.07,0.13,pants,0,0.36,0);
+  block(o,0.22,0.03,0.14,paint("#222222"),0,0.385,0);
+  tube(o,0.12,0.1,0.26,shirt,0,0.5,0).scale.z=0.65;
+  block(o,0.23,0.2,0.15,vest,0,0.5,0.005);
+  block(o,0.14,0.11,0.03,plate,0,0.52,0.085);
+  for(const x of [-0.07,0,0.07]){
+    block(o,0.045,0.06,0.03,boot,x,0.42,0.1);
+  }
+  for(const s of [-1,1]){
+    const pad=new THREE.Mesh(new THREE.SphereGeometry(0.05,10,8),vest);
+    pad.position.set(s*0.14,0.6,0);
+    o.add(pad);
+    block(o,0.05,0.07,0.06,vest,s*0.13,0.43,0);
+  }
+  // Sağ qol (x mənfi) tətiyin yanında, sol qol silahın qabağında
+  const arms=[
+    [[-0.14,0.6,0],[-0.16,0.47,0.09],[-0.03,0.385,0.1]],
+    [[0.14,0.6,0],[0.13,0.52,0.2],[-0.03,0.46,0.34]]
+  ];
+  for(const a of arms){
+    limb(o,a[0],a[1],0.048,0.04,shirt);
+    limb(o,a[1],a[2],0.04,0.032,shirt);
+    const hand=new THREE.Mesh(new THREE.SphereGeometry(0.038,10,8),glove);
+    hand.position.set(a[2][0],a[2][1],a[2][2]);
     o.add(hand);
   }
-  tube(o,0.13,0.095,0.28,shirt,0,0.48,0).scale.z=0.65;
-  block(o,0.2,0.18,0.18,vest,0,0.49,0);
-  for(const x of [-0.06,0,0.06]){
-    block(o,0.045,0.06,0.03,boot,x,0.43,0.1);
-  }
-  const head=new THREE.Mesh(new THREE.SphereGeometry(0.075,16,12),skin);
-  head.position.set(0,0.69,0);
+  tube(o,0.035,0.04,0.05,skin,0,0.65,0);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(0.072,16,12),skin);
+  head.position.set(0,0.705,0);
   o.add(head);
-  tube(o,0.078,0.065,0.05,vest,0,0.655,0);
-  const cap=new THREE.Mesh(new THREE.SphereGeometry(0.09,16,8,0,Math.PI*2,0,Math.PI/2),helmet);
-  cap.position.set(0,0.705,0);
+  block(o,0.1,0.045,0.07,vest,0,0.675,0.045);
+  block(o,0.135,0.035,0.045,goggle,0,0.722,0.06);
+  const cap=new THREE.Mesh(new THREE.SphereGeometry(0.088,16,8,0,Math.PI*2,0,Math.PI/2),helmet);
+  cap.position.set(0,0.715,0);
   o.add(cap);
-  block(o,0.11,0.025,0.02,boot,0,0.7,0.07);
+  tube(o,0.098,0.098,0.015,helmet,0,0.718,0);
+  block(o,0.035,0.03,0.04,vest,0,0.79,0.06);
   const weapon=rifle(vest);
-  weapon.scale.setScalar(0.8);
+  weapon.scale.setScalar(0.85);
   weapon.rotation.y=Math.PI;
-  weapon.position.set(0.04,0.45,0.15);
+  weapon.position.set(-0.03,0.47,0.16);
   o.add(weapon);
   scene.add(o);
   return o;
 }
+// Qurulan bombanın şəkli: gövdə, sarı zolaq və yanıb-sönən qırmızı işıq
+const bombMesh=new THREE.Group();
+block(bombMesh,0.34,0.12,0.22,paint("#2b2f36"),0,0.06,0);
+block(bombMesh,0.06,0.125,0.225,paint("#d9a441"),-0.09,0.06,0);
+block(bombMesh,0.06,0.125,0.225,paint("#d9a441"),0.09,0.06,0);
+const bombLed=new THREE.Mesh(new THREE.SphereGeometry(0.035,10,8),new THREE.MeshBasicMaterial({color:"#ff2a2a"}));
+bombLed.position.set(0,0.15,0);
+bombMesh.add(bombLed);
+bombMesh.visible=false;
+scene.add(bombMesh);
 const models=[0,1,2,3,4].map(()=>botModel("#8c3030"));
 const friends=[0,1,2,3].map(()=>botModel("#2f5f9e"));
 const gunPaint=shiny("#ffffff");
@@ -846,6 +1235,31 @@ function drawOverlay(){
       g.fillText("Öldürdün! +$500",W/2,H/2+60);
     }
   }
+  // Kiçik xəritədə bomba sahələri və qurulan bomba
+  g.font="bold 10px system-ui";
+  g.textAlign="center";
+  for(const s of sites){
+    g.fillStyle="#ffd54a";
+    g.fillRect(8+(s.x-0.5)*8,48+(s.y-0.5)*8,8,8);
+    g.fillStyle="#000";
+    g.fillText(s.n,12+(s.x-0.5)*8,56+(s.y-0.5)*8);
+  }
+  if(bomb.planted){
+    g.fillStyle="#ff2a2a";
+    g.fillRect(5+bomb.x*8,45+bomb.y*8,6,6);
+  }
+  const vg=g.createRadialGradient(W/2,H/2,Math.min(W,H)*0.45,W/2,H/2,Math.max(W,H)*0.75);
+  vg.addColorStop(0,"rgba(0,0,0,0)");
+  vg.addColorStop(1,"rgba(0,0,0,.35)");
+  g.fillStyle=vg;
+  g.fillRect(0,0,W,H);
+  if(me.act>0){
+    const need=attackers==="us"?3:5;
+    g.fillStyle="rgba(0,0,0,.6)";
+    g.fillRect(W/2-100,H*0.7,200,12);
+    g.fillStyle="#ffd54a";
+    g.fillRect(W/2-100,H*0.7,200*Math.min(1,me.act/need),12);
+  }
   if(hurt>0){
     g.fillStyle="rgba(200,0,0,.35)";
     g.fillRect(0,0,W,H);
@@ -871,8 +1285,9 @@ function draw(){
   renderer.setSize(innerWidth,innerHeight,false);
   cam.aspect=innerWidth/innerHeight;
   cam.updateProjectionMatrix();
-  cam.position.set(me.x,0.65,me.y);
+  cam.position.set(me.x,0.65+me.z,me.y);
   cam.rotation.y=-me.a-Math.PI/2;
+  bombLed.visible=bomb.planted&&Math.floor(performance.now()/(bomb.t<8?150:400))%2===0;
   place(models,bots);
   place(friends,allies);
   fall();
@@ -895,12 +1310,19 @@ function draw(){
   gun.visible=me.hp>0&&!(scoped&&weapon===6);
   renderer.render(scene,cam);
   drawOverlay();
-  el("hud").textContent="Raund "+round+" | Biz "+wins+" : "+losses+" Onlar | "+Math.ceil(time)+" s | $"+cash;
+  el("hud").textContent="Raund "+round+" | Biz "+wins+" : "+losses+" Onlar | "+(bomb.planted?"BOMBA "+Math.ceil(bomb.t)+" s":Math.ceil(time)+" s")+" | "+(attackers==="us"?"Hücum":"Müdafiə")+" | $"+cash;
   let text="";
-  if(freeze>0){
-    text="Hazırlaş: "+Math.ceil(freeze)+" (silah al: B)";
+  const site=nearSite();
+  if(noticeT>0){
+    text=notice;
+  }else if(freeze>0){
+    text="Hazırlaş: "+Math.ceil(freeze)+" (silah al: B). "+(attackers==="us"?"Bombanı A və ya B sahəsində qur (E)":"A və B sahələrini qoru");
   }else if(me.hp<=0){
     text="Sən öldün. Komandanı izləyirsən";
+  }else if(attackers==="us"&&!bomb.planted&&site){
+    text="E basılı saxla (dayan): bombanı qur "+Math.min(3,me.act).toFixed(1)+"/3";
+  }else if(attackers==="them"&&bomb.planted&&Math.hypot(me.x-bomb.x,me.y-bomb.y)<1.2){
+    text="E basılı saxla (dayan): zərərsizləşdir "+Math.min(5,me.act).toFixed(1)+"/5";
   }
   el("banner").textContent=text;
   el("hp").textContent="Can: "+Math.max(0,me.hp)+" | "+GUNS[weapon].n+": "+(reloading>0?"doldurulur...":ammo+" / "+reserve);
@@ -915,6 +1337,7 @@ function drawMenu(t){
   cam.rotation.x=0;
   cam.rotation.y=0;
   gun.visible=false;
+  bombMesh.visible=false;
   friends.forEach(m=>{
     m.visible=false;
   });
@@ -1024,6 +1447,19 @@ addEventListener("pointerup",stopFire);
 addEventListener("pointercancel",stopFire);
 addEventListener("contextmenu",e=>{
   e.preventDefault();
+});
+// Telefonda Tullan və Bomba düymələri
+el("jump").addEventListener("pointerdown",()=>{
+  jumpReq=true;
+});
+el("use").addEventListener("pointerdown",()=>{
+  using=true;
+});
+addEventListener("pointerup",()=>{
+  using=false;
+});
+addEventListener("pointercancel",()=>{
+  using=false;
 });
 el("reload").onclick=reload;
 el("scope").onclick=toggleScope;
