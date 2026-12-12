@@ -60,6 +60,27 @@ function startFirebase(){
     }
   };
 
+  // Matç bitəndə kill və qələbə sayını liderlər cədvəlinə yazır
+  onStats=function(){
+    if(!user){
+      return;
+    }
+    db.collection("leaderboard").doc(user.uid).set({
+      name:save.name,
+      kills:save.totalKills||0,
+      wins:save.totalWins||0
+    }).catch(()=>{});
+  };
+  // Liderlər cədvəli üçün ən çox kill edən 20 oyunçunu gətirir
+  boardLoader=async function(){
+    const list=await db.collection("leaderboard").orderBy("kills","desc").limit(20).get();
+    const rows=[];
+    list.forEach(d=>{
+      rows.push(d.data());
+    });
+    return rows;
+  };
+
   // Daxil olanda hesabın məlumatlarını yükləyir
   auth.onAuthStateChanged(async u=>{
     user=null;
@@ -69,7 +90,8 @@ function startFirebase(){
     }
     try{
       const doc=await db.collection("users").doc(u.uid).get();
-      save=doc.exists?doc.data():{money:300,own:[0],use:0,name:u.email.split("@")[0]};
+      save=doc.exists?doc.data():freshSave(u.email.split("@")[0]);
+      fixSave();
     }catch(e){
       el("nameError").textContent="Məlumat yüklənmədi. Səhifəni yenilə.";
       return;
@@ -103,8 +125,15 @@ function startFirebase(){
     add("Admin: +10000 pul",()=>{
       save.money+=10000;
     });
+    add("Admin: hər silahdan 3 qutu",()=>{
+      GUNS.forEach((w,i)=>{
+        save.cases[i]=(save.cases[i]||0)+3;
+      });
+    });
     add("Admin: bütün skinlər",()=>{
-      save.own=SKINS.map((k,i)=>i);
+      GUNS.forEach((w,i)=>{
+        save.skins[i]=SKINS.map((k,j)=>j);
+      });
     });
   }
 
