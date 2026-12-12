@@ -16,21 +16,140 @@ let me,bots,time,kills,running=false,last=0,flash=0,hurt=0,keys={},move=null,loo
 function store(){
   try{localStorage.setItem("qum1",JSON.stringify(save));}catch(e){}
 }
-// Lobbidəki pul və silah siyahısını yeniləyir
+// Yeni hesab üçün başlanğıc məlumat
+function freshSave(name){
+  return {money:300,cases:{},skins:{},useBy:{},totalKills:0,totalWins:0,name:name};
+}
+// Köhnə yaddaşı yeni quruluşa çevirir: hər silahın öz skinləri var
+function fixSave(){
+  if(!save.skins){
+    save.skins={};
+    for(let i=0;i<GUNS.length;i++){
+      save.skins[i]=Array.isArray(save.own)?save.own.slice():[0];
+    }
+  }
+  if(!save.useBy){
+    save.useBy={};
+    for(let i=0;i<GUNS.length;i++){
+      save.useBy[i]=typeof save.use==="number"?save.use:0;
+    }
+  }
+  if(!save.cases){
+    save.cases={};
+  }
+  for(let i=0;i<GUNS.length;i++){
+    if(!save.skins[i]||save.skins[i].length===0){
+      save.skins[i]=[0];
+    }
+  }
+  save.totalKills=save.totalKills||0;
+  save.totalWins=save.totalWins||0;
+}
+// Lobbidəki pulu yeniləyir
 function lobby(){
   el("money").textContent="Pul: "+save.money;
-  el("case").disabled=save.money<300;
-  el("case5").disabled=save.money<1500;
-  el("inv").innerHTML="";
-  for(const i of save.own){
+}
+// Hər silahın qutusunun qiyməti silahın qiymətinə görə artır
+function casePrice(w){
+  return 300+Math.round(GUNS[w].p/10);
+}
+// Mağazanı açır: hər silah üçün ayrıca qutu satılır, alınan qutu envantara düşür
+function openMarket(){
+  const box=el("marketList");
+  box.innerHTML="";
+  el("marketMoney").textContent="Pul: "+save.money;
+  GUNS.forEach((w,i)=>{
     const b=document.createElement("button");
-    b.className="silah";
-    b.style.borderColor=SKINS[i].r;
-    b.style.backgroundImage="url("+skinArt(i).toDataURL()+")";
-    b.textContent=SKINS[i].n+(save.use===i?" ✓":"");
-    b.onclick=()=>{save.use=i;store();lobby();};
-    el("inv").appendChild(b);
+    b.textContent=w.n+" qutusu: "+casePrice(i)+" pul (səndə: "+(save.cases[i]||0)+")";
+    b.disabled=save.money<casePrice(i);
+    b.onclick=()=>{
+      save.money-=casePrice(i);
+      save.cases[i]=(save.cases[i]||0)+1;
+      store();
+      lobby();
+      openMarket();
+    };
+    box.appendChild(b);
+  });
+  el("market").style.display="flex";
+}
+// Envanteri açır
+function openInv(){
+  el("invBox").style.display="flex";
+  renderInv();
+}
+// Envanterdə qutuları və hər silahın skinlərini göstərir
+function renderInv(){
+  const list=el("caseList");
+  list.innerHTML="";
+  let any=false;
+  GUNS.forEach((w,i)=>{
+    const n=save.cases[i]||0;
+    if(n<=0){
+      return;
+    }
+    any=true;
+    for(const c of (n>=5?[1,5]:[1])){
+      const b=document.createElement("button");
+      b.textContent=w.n+" qutusu aç x"+c+" (səndə: "+n+")";
+      b.disabled=spinning;
+      b.onclick=()=>{
+        openCase(i,c);
+      };
+      list.appendChild(b);
+    }
+  });
+  if(!any){
+    list.textContent="Qutun yoxdur. Mağazadan al.";
   }
+  const skins=el("skinList");
+  skins.innerHTML="";
+  GUNS.forEach((w,i)=>{
+    const row=document.createElement("div");
+    row.className="row";
+    const h=document.createElement("b");
+    h.textContent=w.n;
+    row.appendChild(h);
+    for(const s of save.skins[i]){
+      const b=document.createElement("button");
+      b.className="silah";
+      b.style.borderColor=SKINS[s].r;
+      b.style.backgroundImage="url("+skinArt(s).toDataURL()+")";
+      b.textContent=SKINS[s].n+((save.useBy[i]||0)===s?" ✓":"");
+      b.onclick=()=>{
+        save.useBy[i]=s;
+        store();
+        renderInv();
+      };
+      row.appendChild(b);
+    }
+    skins.appendChild(row);
+  });
+}
+// Liderlər cədvəli: Firebase varsa hamını, yoxdursa yalnız səni göstərir
+let boardLoader=null,onStats=null;
+async function openBoard(){
+  const box=el("boardList");
+  box.textContent="Yüklənir...";
+  el("board").style.display="flex";
+  let rows=[{name:save.name||"Oyunçu",kills:save.totalKills||0,wins:save.totalWins||0}];
+  if(boardLoader){
+    try{
+      rows=await boardLoader();
+    }catch(e){
+      box.textContent="Cədvəl yüklənmədi.";
+      return;
+    }
+  }
+  box.innerHTML="";
+  rows.forEach((r,i)=>{
+    const p=document.createElement("p");
+    p.textContent=(i+1)+". "+r.name+" — kill: "+r.kills+", qələbə: "+r.wins;
+    if(r.name===save.name){
+      p.className="mine";
+    }
+    box.appendChild(p);
+  });
 }
 let spinning=false;
 const art=[];
@@ -76,27 +195,29 @@ function roll(){
   }
   return i;
 }
-// Bir və ya bir neçə qutu açır, sonda hamısının nəticəsini göstərir
-function openCase(count){
-  if(save.money<300*count||spinning){
+// Envanterdəki bir silahın qutusunu açır, skin həmin silaha düşür
+function openCase(w,count){
+  if((save.cases[w]||0)<count||spinning){
     return;
   }
   spinning=true;
-  save.money-=300*count;
+  save.cases[w]-=count;
   const got=[];
+  let last=1;
   for(let n=0;n<count;n++){
     const win=roll();
-    const dup=save.own.includes(win);
+    const dup=save.skins[w].includes(win);
     if(dup){
       save.money+=100;
     }else{
-      save.own.push(win);
+      save.skins[w].push(win);
     }
-    got.push(SKINS[win].n+(dup?" (təkrar +100)":" (yeni)"));
-    var last=win;
+    got.push(GUNS[w].n+" | "+SKINS[win].n+(dup?" (təkrar +100)":" (yeni)"));
+    last=win;
   }
   store();
   lobby();
+  renderInv();
   el("drop").textContent="Açılır...";
   const reel=el("reel");
   reel.innerHTML="";
@@ -117,6 +238,7 @@ function openCase(count){
   setTimeout(()=>{
     spinning=false;
     el("drop").textContent=got.join(", ");
+    renderInv();
   },4100);
 }
 // Yeşiklər və çəlləklər kimi keçilməz əşyaların xanaları
@@ -280,7 +402,14 @@ function end(){
   const won=wins>=5;
   const prize=kills*100+(won?300:0);
   save.money+=prize;
+  save.totalKills=(save.totalKills||0)+kills;
+  if(won){
+    save.totalWins=(save.totalWins||0)+1;
+  }
   store();
+  if(onStats){
+    onStats();
+  }
   el("result").textContent=(won?"Qələbə! ":"Məğlubiyyət. ")+wins+" : "+losses+". Kill: "+kills+", qutu pulu: "+prize;
   el("drop").textContent="";
   el("lobby").style.display="";
@@ -1166,10 +1295,11 @@ const skinMaps=[];
 let shownSkin=-1;
 // Seçilmiş skin dəyişəndə silahın şəklini yeniləyir
 function applySkin(){
-  if(shownSkin===save.use){
+  const k=save.useBy[weapon]||0;
+  if(shownSkin===k){
     return;
   }
-  shownSkin=save.use;
+  shownSkin=k;
   if(!skinMaps[shownSkin]){
     const tx=new THREE.CanvasTexture(skinArt(shownSkin));
     tx.wrapS=tx.wrapT=THREE.RepeatWrapping;
@@ -1465,11 +1595,17 @@ el("reload").onclick=reload;
 el("scope").onclick=toggleScope;
 el("play").onclick=start;
 el("buy").onclick=toggleShop;
-el("case").onclick=()=>{
-  openCase(1);
+el("navMarket").onclick=openMarket;
+el("navInv").onclick=openInv;
+el("navBoard").onclick=openBoard;
+el("closeMarket").onclick=()=>{
+  el("market").style.display="none";
 };
-el("case5").onclick=()=>{
-  openCase(5);
+el("closeInv").onclick=()=>{
+  el("invBox").style.display="none";
+};
+el("closeBoard").onclick=()=>{
+  el("board").style.display="none";
 };
 // İlk girişdə oyunçudan ad istəyir
 function account(){
@@ -1522,5 +1658,6 @@ el("openIdea").onclick=()=>{
 el("closeIdea").onclick=()=>{
   el("ideaBox").style.display="none";
 };
+fixSave();
 lobby();
 requestAnimationFrame(loop);
