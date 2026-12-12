@@ -374,4 +374,74 @@ body:not(.match) #feed {
 }
 #case5 {
   width: 100%;
+}#jump, #use {
+  display: none;
+  position: fixed;
+}
+.match #jump, .match #use {
+  display: block;
+}
+#jump {
+  right: 130px;
+  bottom: calc(130px + env(safe-area-inset-bottom, 0px));
+}
+#use {
+  right: 24px;
+  bottom: calc(236px + env(safe-area-inset-bottom, 0px));
+}
+@media (pointer: fine) {
+  #jump, #use {
+    display: none !important;
+  }
+}
+.overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  touch-action: pan-y;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 16px;
+  background: rgba(10, 14, 22, 0.96);
+  z-index: 3;
+}
+.overlay .list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(420px, 100%);
+}
+#skinList {
+  width: min(700px, 100%);
+}
+#skinList .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+#skinList .row b {
+  width: 100%;
+  text-align: left;
+}
+#boardList {
+  width: min(460px, 100%);
+  text-align: left;
+}
+#boardList p {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  margin-bottom: 6px;
+}
+#boardList .mine {
+  border: 2px solid #ffc857;
+}
+#invBox #window {
+  max-width: 520px;
 }
